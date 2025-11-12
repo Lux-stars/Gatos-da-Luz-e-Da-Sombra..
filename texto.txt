@@ -1,0 +1,723 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Gatos da Luz e da Sombra - Indox (Corrigido)</title>
+<style>
+  html,body{height:100%;margin:0;background:#05060a;font-family:Arial,Helvetica,sans-serif;color:#fff}
+  #gameWrap{display:flex;align-items:center;justify-content:center;height:100%}
+  canvas{background:#0b1220;border:6px solid #05060a;box-shadow:0 8px 30px rgba(0,0,0,.7);image-rendering:pixelated}
+  #ui{position:fixed;left:20px;top:20px;color:#fff;z-index:50}
+  button{background:#1e88e5;border:none;padding:10px 16px;color:#fff;border-radius:6px;cursor:pointer;font-weight:bold}
+  .centerBox{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#fff;text-align:center;z-index:60}
+  .title{font-size:36px;margin-bottom:8px}
+  .subtitle{font-size:14px;color:#ddd;margin-bottom:12px}
+  .hint{font-size:13px;color:#cfcfcf;margin-top:10px}
+  footer{position:fixed;right:12px;bottom:12px;color:#999;font-size:12px;z-index:40}
+  /* message popup */
+  #topMessage{position:fixed;left:50%;top:12px;transform:translateX(-50%);background:rgba(0,0,0,0.6);padding:8px 12px;border-radius:8px;font-weight:bold;display:none;z-index:70}
+</style>
+</head>
+<body>
+<div id="gameWrap">
+  <canvas id="canvas" width="800" height="600" aria-label="Jogo Gatos da Luz e da Sombra"></canvas>
+</div>
+
+<div id="ui" aria-hidden="true">
+  <div style="margin-bottom:8px">Fase: <span id="levelNum">-</span></div>
+  <div style="margin-bottom:8px">Pontos: <span id="score">0</span></div>
+  <div><button id="muteBtn">🔊 Mudo</button></div>
+</div>
+
+<div id="overlayStart" class="centerBox">
+  <div class="title" style="font-family:monospace;letter-spacing:2px">Gatos da Luz e da Sombra</div>
+  <div style="margin-bottom:6px;font-style:italic">Feito por Maria Fernanda – Trabalho Escolar 2025 (Corrigido)</div>
+  <div class="subtitle">Coopere para achar o caminho pro lar — cada gato só anda em seu tipo de área.</div>
+  <button id="startBtn">JOGAR</button>
+  <div class="hint">Gato Branco (Luz): W A S D. Gato Preto (Sombra): Setas. P para pausar.</div>
+</div>
+
+<div id="overlayMessage" class="centerBox" style="display:none">
+  <div id="messageTitle" class="title"></div>
+  <div id="messageBody" class="subtitle"></div>
+  <button id="continueBtn">CONTINUAR</button>
+</div>
+
+<div id="topMessage" role="status" aria-live="polite"></div>
+<footer>Feito por Maria Fernanda – Trabalho Escolar 2025 (Corrigido)</footer>
+
+<script>
+/* =========================
+   Gatos da Luz e da Sombra - Indox.html
+   Corrigido: Lógica de canStepOn (Gato Branco pisa em Tile Claro 2; Gato Preto pisa em Tile Escuro 1)
+   ========================= */
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const TILE = 40;
+const COLS = canvas.width / TILE; // 20
+const ROWS = canvas.height / TILE; // 15
+
+const uiLevel = document.getElementById('levelNum');
+const uiScore = document.getElementById('score');
+const startBtn = document.getElementById('startBtn');
+const overlayStart = document.getElementById('overlayStart');
+const overlayMessage = document.getElementById('overlayMessage');
+const messageTitle = document.getElementById('messageTitle');
+const messageBody = document.getElementById('messageBody');
+const continueBtn = document.getElementById('continueBtn');
+const muteBtn = document.getElementById('muteBtn');
+const topMessage = document.getElementById('topMessage');
+
+let levelIndex = 0;
+let score = 0;
+let paused = false;
+let audioOn = true;
+
+/* Tile legend:
+  0 = chão neutro (ambos podem andar)
+  1 = escuro (só Gato Preto - Sombra)
+  2 = claro (só Gato Branco - Luz)
+  3 = parede
+  4 = saída
+  5 = botão preto (ativado por Gato Branco) -> abre ponte preta (8)
+  6 = ponte branca (visível quando aberta; por padrão tratada como parede)
+  7 = botão branco (ativado por Gato Preto) -> abre ponte branca (6)
+  8 = ponte preta
+*/
+
+const levels = [
+  // Fase 1: tutorial simples (sem botões)
+  {
+    name: "Beco Inicial",
+    map: [
+      "33333333333333333333",
+      "31111111111111111113",
+      "31233333333333332113",
+      "31230000000003332113",
+      "31230111111003332113",
+      "31230122221003332113",
+      "31230121121003332113",
+      "31230121121003332113",
+      "31230121121003332113",
+      "31230121121003332113",
+      "31230111111003332113",
+      "31230000000003332113",
+      "31233333333333332113",
+      "31111111111111111113",
+      "33333333333333333333"
+    ],
+    startWhite: [2,2],
+    startBlack: [17,11],
+    exits: [[9,7],[10,7]]
+  },
+  // Fase 2: Introduz botões e ponte simples (Pontes 6 e 8 são trocadas na lógica para coerência)
+  {
+    name: "Beco dos Prédios",
+    map: [
+      "33333333333333333333",
+      "30000002222222000003",
+      "30133330233333013303",
+      "30010000200000010103",
+      "30210111201112120103",
+      "30210000200000020103",
+      "30233330233333020103",
+      "30000000000000020103",
+      "30333333333333320103",
+      "30000002222222000003",
+      "30133330133333013303",
+      "30000000100000000103",
+      "30211111101111112103",
+      "30000000000000000003",
+      "33333333333333333333"
+    ],
+    // Vamos adicionar um botão preto (5) e ponte preta (8) - para Gato Branco (Luz)
+    startWhite: [1,12],
+    startBlack: [18,2],
+    exits: [[9,1],[10,1]]
+  },
+  // Fase 3: exige usar dois botões sequenciais
+  {
+    name: "Beco das Ruas",
+    map: [
+      "33333333333333333333",
+      "30000000000000000003",
+      "30133333333333333103",
+      "30010000000000010103",
+      "30210111301112120103",
+      "30210000600000020103", // Ponte Branca (6)
+      "30233330233333020103",
+      "30000000000000020103",
+      "30333333333333320103",
+      "30000000222222000003",
+      "30133330133333013303",
+      "30000700100000000103", // Botão Branco (7)
+      "30211111101111112103",
+      "30000000000000000003",
+      "33333333333333333333"
+    ],
+    // Para esta fase, vou adicionar um botão preto (5) e ponte preta (8) no mapa original (após a inicialização do nível)
+    startWhite: [2,11],
+    startBlack: [17,2],
+    exits: [[9,12],[10,12]]
+  },
+  // Fase 4: desafio cooperativo com vários botões/pontes
+  {
+    name: "Beco Final - Desafio Cooperativo",
+    map: [
+      "33333333333333333333",
+      "30000000000000000003",
+      "30133333333333333303",
+      "30010000000000010103",
+      "30210711101112120103", // Botão Branco (7)
+      "30210000600000020103", // Ponte Branca (6)
+      "30233333333333333303",
+      "30000000000000000003",
+      "30333333333333333303",
+      "30000500222020000003", // Botão Preto (5)
+      "30133330133333013303",
+      "30000000100000000103",
+      "30211111101111112103",
+      "30000000000000000003",
+      "33333333333333333333"
+    ],
+    startWhite: [2,2],
+    startBlack: [17,12],
+    exits: [[9,13],[10,13]]
+  }
+];
+
+// Convert map strings to numeric grid and ensure placeholders exist
+levels.forEach(l => {
+  l.grid = l.map.map(row => row.split('').map(c => parseInt(c,10)));
+});
+
+/* Players */
+const players = {
+  white: {
+    name: 'Gato Branco (Luz)',
+    col: 1, row:1,
+    color: '#ffffff',
+    stroke: '#000',
+    keys: {up:'KeyW',left:'KeyA',down:'KeyS',right:'KeyD'},
+    // CORRIGIDO: White Cat (Luz/Claro) pisa em Tile 2, usa Ponte Preta (8), ativa Botão Preto (5)
+    canStepOn: tile => (tile === 2 || tile === 0 || tile === 4 || tile === 5 || tile === 8) 
+  },
+  black: {
+    name: 'Gato Preto (Sombra)',
+    col: 1, row:1,
+    color: '#111111',
+    stroke: '#ccc',
+    keys: {up:'ArrowUp',left:'ArrowLeft',down:'ArrowDown',right:'ArrowRight'},
+    // CORRIGIDO: Black Cat (Sombra/Escuro) pisa em Tile 1, usa Ponte Branca (6), ativa Botão Branco (7)
+    canStepOn: tile => (tile === 1 || tile === 0 || tile === 4 || tile === 7 || tile === 6)
+  }
+};
+
+let keysDown = {};
+
+/* Audio: ambient + effects using WebAudio (simple) */
+let audioCtx, masterGain;
+function initAudio(){
+  if(audioCtx) return;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  masterGain = audioCtx.createGain();
+  masterGain.gain.value = audioOn ? 0.10 : 0;
+  masterGain.connect(audioCtx.destination);
+
+  // background ambient: two oscillators low volume for pad-like sound
+  const oscA = audioCtx.createOscillator();
+  const oscB = audioCtx.createOscillator();
+  const gainA = audioCtx.createGain();
+  const gainB = audioCtx.createGain();
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = 'lowpass'; filter.frequency.value = 900;
+  oscA.type = 'sine'; oscA.frequency.value = 110;
+  oscB.type = 'triangle'; oscB.frequency.value = 220;
+  gainA.gain.value = 0.01; gainB.gain.value = 0.008;
+  oscA.connect(gainA); oscB.connect(gainB);
+  gainA.connect(filter); gainB.connect(filter);
+  filter.connect(masterGain);
+  oscA.start(); oscB.start();
+}
+
+function setAudioOn(on){
+  audioOn = on;
+  if(!audioCtx && on) initAudio();
+  if(masterGain) masterGain.gain.value = on ? 0.10 : 0;
+  muteBtn.textContent = on ? '🔊 Mudo' : '🔈 Som';
+}
+
+function playSound(freq, time=0.08, vol=0.08, type='sine'){
+  if(!audioOn) return;
+  if(!audioCtx) initAudio();
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = type;
+  o.frequency.value = freq;
+  g.gain.value = vol;
+  o.connect(g); g.connect(masterGain);
+  const now = audioCtx.currentTime;
+  o.start(now);
+  g.gain.setValueAtTime(vol, now);
+  g.gain.exponentialRampToValueAtTime(0.0001, now + time);
+  o.stop(now + time + 0.02);
+}
+
+/* Util: find nearest valid tile via BFS if start pos invalid */
+function findNearestValid(grid, startCol, startRow, canStepFn){
+  const seen = Array.from({length:ROWS},()=>Array(COLS).fill(false));
+  const q = [[startCol,startRow]];
+  const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+  let idx = 0;
+  while(idx < q.length){
+    const [c,r] = q[idx++];
+    if(c < 0 || c >= COLS || r < 0 || r >= ROWS) continue;
+    if(seen[r][c]) continue;
+    seen[r][c] = true;
+    const tile = grid[r][c];
+    if(canStepFn(tile)) return [c,r];
+    for(const [dc,dr] of dirs) q.push([c+dc, r+dr]);
+  }
+  return [startCol, startRow];
+}
+
+/* State per level: we will store positions of buttons and bridges and dynamic state */
+let currentGrid = [];
+let currentExits = [];
+let bridgeState = { // maps bridgeId -> boolean open
+  6: false, // Ponte Branca (para Gato Preto - Sombra)
+  8: false // Ponte Preta (para Gato Branco - Luz)
+};
+let bridgePulse = 0; // animation pulse
+let lastPulseTime = 0;
+
+/* Initialize level: clone grid, mark exits, find button & bridge positions */
+function startLevel(idx){
+  const L = levels[idx];
+  // clone grid
+  currentGrid = L.grid.map(row => row.slice());
+  // collect dynamic items
+  currentExits = L.exits.map(e => ({col:e[0],row:e[1]}));
+  // ensure exits are visible
+  for(const e of currentExits){
+    if(e.row>=0 && e.row<ROWS && e.col>=0 && e.col<COLS) currentGrid[e.row][e.col] = 4;
+  }
+  // Normalize bridges: any tile 6 or 8 in template -> treat as closed (wall 3)
+  L._bridgePos = {6:[],8:[]};
+  L._buttonPos = {5:[],7:[]};
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      const t = L.grid[r][c];
+      if(t === 6 || t === 8){
+        L._bridgePos[t].push([c,r]);
+        // set closed by default in currentGrid
+        currentGrid[r][c] = 3;
+      } else if(t === 5 || t === 7){
+        L._buttonPos[t].push([c,r]);
+        // show button tile in currentGrid as its tile value (5 or 7)
+        currentGrid[r][c] = t;
+      }
+    }
+  }
+  // Place players; if starting tile invalid, find nearest valid
+  let [wcol,wrow] = L.startWhite.slice();
+  if(!players.white.canStepOn(currentGrid[wrow][wcol])){
+    [wcol,wrow] = findNearestValid(currentGrid, wcol, wrow, players.white.canStepOn);
+  }
+  let [bcol,brow] = L.startBlack.slice();
+  if(!players.black.canStepOn(currentGrid[brow][bcol])){
+    [bcol,brow] = findNearestValid(currentGrid, bcol, brow, players.black.canStepOn);
+  }
+  players.white.col = wcol; players.white.row = wrow;
+  players.black.col = bcol; players.black.row = brow;
+
+  // reset bridge states (closed)
+  bridgeState[6] = false; bridgeState[8] = false;
+
+  uiLevel.textContent = (idx+1) + " - " + L.name;
+  overlayStart.style.display = 'none';
+  overlayMessage.style.display = 'none';
+  paused = false;
+  if(!audioCtx && audioOn) initAudio();
+  playSound(880,0.08,0.2,'sine');
+}
+
+/* Draw functions */
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  drawBackground();
+  drawGrid();
+  drawBridgesAndButtons(); // bridges drawn with animation if open
+  drawPlayers();
+  drawHUD();
+}
+
+function drawBackground(){
+  // night skyline — slightly different per level tone
+  const baseY = canvas.height - 140;
+  for(let i=0;i<6;i++){
+    ctx.fillStyle = (i%2===0) ? '#0c1422' : '#07101a';
+    ctx.fillRect(i*140 + 10, baseY - (i%3)*14, 120, 220);
+    // windows
+    ctx.fillStyle = 'rgba(255,210,120,0.06)';
+    for(let r=0;r<6;r++) for(let c=0;c<3;c++){
+      if(Math.random() > 0.6) ctx.fillRect(i*140 + 22 + c*36, baseY - (i%3)*14 + r*28, 18, 12);
+    }
+  }
+}
+
+function drawGrid(){
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      const tile = currentGrid[r][c];
+      const x = c * TILE, y = r * TILE;
+      if(tile === 3){ // wall
+        ctx.fillStyle = '#2b2b2b';
+        roundRect(ctx,x,y,TILE,TILE,4,true,false);
+        ctx.fillStyle = '#1b1b1b';
+        ctx.fillRect(x+6,y+6,TILE-12,TILE-12);
+      } else if(tile === 1){ // escuro (Sombra)
+        ctx.fillStyle = '#101026';
+        ctx.fillRect(x,y,TILE,TILE);
+      } else if(tile === 2){ // claro (Luz)
+        ctx.fillStyle = '#eaf4ff';
+        ctx.fillRect(x,y,TILE,TILE);
+      } else if(tile === 0){
+        ctx.fillStyle = '#3a3a3a';
+        ctx.fillRect(x,y,TILE,TILE);
+      } else if(tile === 4){
+        ctx.fillStyle = '#2e7d32';
+        ctx.fillRect(x+4,y+4,TILE-8,TILE-8);
+        ctx.fillStyle = '#b9f6ca';
+        ctx.fillRect(x+TILE/2-4,y+8,8,12);
+      } else if(tile === 5){ // button black (to be activated by white/Luz)
+        // draw circular button
+        ctx.fillStyle = '#111'; // black button
+        ctx.beginPath(); ctx.arc(x+TILE/2,y+TILE/2,10,0,Math.PI*2); ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.stroke();
+      } else if(tile === 7){ // button white (to be activated by black/Sombra)
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(x+TILE/2,y+TILE/2,10,0,Math.PI*2); ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.12)'; ctx.stroke();
+      } else {
+        // default fallback
+        ctx.fillStyle = '#2f2f2f';
+        ctx.fillRect(x,y,TILE,TILE);
+      }
+      // subtle grid lines
+      ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+      ctx.strokeRect(x,y,TILE,TILE);
+    }
+  }
+}
+
+/* Draw bridges (open = visible floor, closed = wall) and animate open bridges */
+function drawBridgesAndButtons(){
+  const L = levels[levelIndex];
+  // update pulse
+  const now = performance.now();
+  if(now - lastPulseTime > 120){
+    bridgePulse = (bridgePulse + 1) % 60;
+    lastPulseTime = now;
+  }
+
+  // draw bridges positions recorded in L._bridgePos
+  if(L._bridgePos){
+    for(const id of [6,8]){
+      const open = !!bridgeState[id];
+      const posList = L._bridgePos[id] || [];
+      for(const [c,r] of posList){
+        const x = c * TILE, y = r * TILE;
+        if(open){
+          // animated glowing floor
+          const glow = 0.25 + 0.5 * Math.abs(Math.sin(bridgePulse * 0.12));
+          if(id === 6) ctx.fillStyle = `rgba(210,240,255,${0.9 * glow})`; // Ponte Branca
+          else ctx.fillStyle = `rgba(200,230,200,${0.9 * glow})`; // Ponte Preta
+          ctx.fillRect(x,y,TILE,TILE);
+          // border highlight
+          ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+          ctx.strokeRect(x+2,y+2,TILE-4,TILE-4);
+        } else {
+          // CORREÇÃO: As pontes fechadas estavam sem o fundo de tile 3
+          // draw closed bridge as metallic block
+          ctx.fillStyle = '#414141';
+          ctx.fillRect(x,y,TILE,TILE);
+          ctx.fillStyle = '#2f2f2f';
+          ctx.fillRect(x+6,y+6,TILE-12,TILE-12);
+        }
+      }
+    }
+  }
+}
+
+/* Draw players as simple pixel-cat squares */
+function drawPlayers(){
+  for(const key of ['white','black']){
+    const p = players[key];
+    const x = p.col * TILE + TILE/2;
+    const y = p.row * TILE + TILE/2;
+    const size = TILE * 0.6;
+    const half = size/2;
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(x-18, y+half-6, 36, 10);
+    ctx.fillStyle = p.color;
+    ctx.fillRect(x-half, y-half, size, size);
+    // ears
+    ctx.fillRect(x-half + 6, y-half - 8, 12,8);
+    ctx.fillRect(x+half - 18, y-half - 8, 12,8);
+    // eyes
+    ctx.fillStyle = (p === players.white) ? '#111' : '#fff';
+    ctx.fillRect(x-10, y-6, 6,6);
+    ctx.fillRect(x+4, y-6, 6,6);
+    // tail
+    ctx.fillStyle = p.color;
+    ctx.fillRect(x+half-6, y-4, 14,6);
+    ctx.strokeStyle = p.stroke;
+    ctx.strokeRect(x-half, y-half, size, size);
+  }
+}
+
+/* HUD */
+function drawHUD(){
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fillRect(0,0,460,36);
+  ctx.fillStyle = '#fff';
+  ctx.font = '13px Arial';
+  ctx.fillText('Branco(Luz)=WASD (claro)  Preto(Sombra)=Setas (escuro)  |  P para pausar',8,22);
+}
+
+/* Utilities */
+function roundRect(ctx,x,y,w,h,r,fill,stroke){
+  if (typeof r === 'undefined') r = 5;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+  if(fill) ctx.fill();
+  if(stroke) ctx.stroke();
+}
+
+/* Movement & logic */
+function canMoveTo(player, col, row){
+  if(col < 0 || col >= COLS || row < 0 || row >= ROWS) return false;
+  const tile = currentGrid[row][col];
+  
+  if(tile === 3){
+    // check if this coordinate is a bridge coordinate currently opened
+    const L = levels[levelIndex];
+    for(const id of [6,8]){
+      if(bridgeState[id] && player.canStepOn(id)){ // Check if bridge is open AND player is allowed on this type of bridge (6 or 8)
+        const posList = L._bridgePos && L._bridgePos[id] ? L._bridgePos[id] : [];
+        for(const [c,r] of posList){
+          if(c === col && r === row) return true;
+        }
+      }
+    }
+    return false; // it's a closed bridge or a regular wall
+  }
+  // normal validation via player's canStepOn
+  return player.canStepOn(tile);
+}
+
+function movePlayer(player, dc, dr){
+  const nc = player.col + dc, nr = player.row + dr;
+  if(canMoveTo(player,nc,nr)){
+    player.col = nc; player.row = nr;
+    playSound(880,0.03,0.04,'square');
+    checkLevelComplete();
+  } else {
+    playSound(220,0.02,0.02,'square');
+  }
+}
+
+/* Check if both players on exits */
+function checkLevelComplete(){
+  const whiteOn = currentExits.some(e => e.col === players.white.col && e.row === players.white.row);
+  const blackOn = currentExits.some(e => e.col === players.black.col && e.row === players.black.row);
+  if(whiteOn && blackOn){
+    levelCompleted();
+  }
+}
+
+/* When level complete */
+function levelCompleted(){
+  if(audioOn) playSound(880,0.12,0.14,'sine');
+  paused = true;
+  score += 150;
+  uiScore.textContent = score;
+  overlayMessage.style.display = 'block';
+  if(levelIndex >= levels.length - 1){
+    messageTitle.textContent = "Parabéns!";
+    messageBody.textContent = "Você completou todas as fases! Clique em REINICIAR para voltar ao menu.";
+    continueBtn.textContent = "REINICIAR";
+  } else {
+    messageTitle.textContent = "Fase concluída!";
+    messageBody.textContent = "Muito bem — vocês chegaram em casa. Clique em PRÓXIMA FASE.";
+    continueBtn.textContent = "PRÓXIMA FASE";
+  }
+}
+
+/* Buttons & bridges: check who stands on buttons and update bridgeState accordingly.
+   Buttons:
+    - tile 5: botão preto (ativado por Gato Branco/Luz) => opens bridge id 8 (Ponte Preta)
+    - tile 7: botão branco (ativado por Gato Preto/Sombra) => opens bridge id 6 (Ponte Branca)
+   Bridge stays open enquanto o respectivo gato permanece no botão.
+*/
+function updateButtonsAndBridges(){
+  const L = levels[levelIndex];
+  // default closed
+  const prevState6 = bridgeState[6], prevState8 = bridgeState[8];
+  let new6 = false, new8 = false;
+  
+  // check if black/Sombra stands on any tile 7 (Botão Branco) -> opens bridge 6 (Ponte Branca)
+  if(L._buttonPos && L._buttonPos[7]){
+    for(const [c,r] of L._buttonPos[7]){
+      if(c === players.black.col && r === players.black.row) { new6 = true; break; }
+    }
+  }
+  
+  // check if white/Luz stands on any tile 5 (Botão Preto) -> opens bridge 8 (Ponte Preta)
+  if(L._buttonPos && L._buttonPos[5]){
+    for(const [c,r] of L._buttonPos[5]){
+      if(c === players.white.col && r === players.white.row) { new8 = true; break; }
+    }
+  }
+  
+  bridgeState[6] = new6; // Ponte Branca (para Gato Preto)
+  bridgeState[8] = new8; // Ponte Preta (para Gato Branco)
+
+  // Show message & play sound when a bridge toggles
+  if(prevState6 !== bridgeState[6]){
+    if(bridgeState[6]) {
+      showTopMessage("Ponte branca ativada! (Para Gato Preto)");
+      playSound(720,0.12,0.12,'triangle');
+    } else {
+      showTopMessage("Ponte branca desativada!");
+      playSound(320,0.10,0.09,'square');
+    }
+  }
+  if(prevState8 !== bridgeState[8]){
+    if(bridgeState[8]) {
+      showTopMessage("Ponte preta ativada! (Para Gato Branco)");
+      playSound(760,0.12,0.12,'triangle');
+    } else {
+      showTopMessage("Ponte preta desativada!");
+      playSound(340,0.10,0.09,'square');
+    }
+  }
+}
+
+/* Top message (appears for ~2s) */
+let topMsgTimer = null;
+function showTopMessage(txt,ms=2000){
+  topMessage.textContent = txt;
+  topMessage.style.display = 'block';
+  if(topMsgTimer) clearTimeout(topMsgTimer);
+  topMsgTimer = setTimeout(()=>{ topMessage.style.display = 'none'; topMsgTimer = null; }, ms);
+}
+
+/* Input handling */
+window.addEventListener('keydown', e => {
+  if(e.code === 'KeyP'){ paused = !paused; if(paused) showPause(); else hidePause(); }
+  keysDown[e.code] = true;
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
+});
+
+window.addEventListener('keyup', e => { keysDown[e.code] = false; });
+
+function showPause(){
+  overlayMessage.style.display = 'block';
+  messageTitle.textContent = 'PAUSADO';
+  messageBody.textContent = 'Pressione P para voltar';
+  continueBtn.style.display = 'none';
+}
+function hidePause(){
+  overlayMessage.style.display = 'none';
+  continueBtn.style.display = 'inline-block';
+}
+
+/* Game loop (discrete grid movement) */
+let lastMove = 0;
+const MOVE_INTERVAL = 130;
+
+function update(timestamp){
+  if(paused){ draw(); requestAnimationFrame(update); return; }
+  if(!lastMove) lastMove = timestamp;
+  if(timestamp - lastMove >= MOVE_INTERVAL){
+    // movement
+    const w = players.white, b = players.black;
+    // white controls
+    if(keysDown[w.keys.up]) movePlayer(w,0,-1);
+    else if(keysDown[w.keys.down]) movePlayer(w,0,1);
+    else if(keysDown[w.keys.left]) movePlayer(w,-1,0);
+    else if(keysDown[w.keys.right]) movePlayer(w,1,0);
+    // black controls
+    if(keysDown[b.keys.up]) movePlayer(b,0,-1);
+    else if(keysDown[b.keys.down]) movePlayer(b,0,1);
+    else if(keysDown[b.keys.left]) movePlayer(b,-1,0);
+    else if(keysDown[b.keys.right]) movePlayer(b,1,0);
+
+    lastMove = timestamp;
+    // after movement, update buttons & bridges (so standing triggers)
+    updateButtonsAndBridges();
+  }
+  draw();
+  requestAnimationFrame(update);
+}
+
+/* UI handlers */
+startBtn.addEventListener('click', () => {
+  levelIndex = 0; score = 0; uiScore.textContent = score;
+  startLevel(levelIndex);
+  requestAnimationFrame(update);
+  if(!audioCtx && audioOn) initAudio();
+  if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+});
+
+continueBtn.addEventListener('click', () => {
+  overlayMessage.style.display = 'none';
+  continueBtn.style.display = 'inline-block';
+  if(levelIndex >= levels.length -1){
+    // restart -> go to menu (show overlayStart)
+    overlayStart.style.display = 'block';
+    showTopMessage("Voltando ao menu...");
+  } else {
+    levelIndex++;
+    startLevel(levelIndex);
+  }
+});
+
+muteBtn.addEventListener('click', () => {
+  setAudioOn(!audioOn);
+});
+
+/* Start a preview (menu) */
+currentGrid = levels[0].grid.map(r=>r.slice());
+currentExits = levels[0].exits.map(e => ({col:e[0],row:e[1]}));
+currentExits.forEach(e => { if(e.row>=0&&e.row<ROWS&&e.col>=0&&e.col<COLS) currentGrid[e.row][e.col]=4; });
+uiLevel.textContent = '-';
+uiScore.textContent = score;
+draw();
+
+/* Small accessibility: user gesture to resume audio */
+canvas.addEventListener('click', ()=>{
+  if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+});
+
+/* Kick off a light animation for the preview (players side-by-side) */
+(function previewPlacement(){
+  // set players side by side in center for preview
+  players.white.col = 9; players.white.row = 7;
+  players.black.col = 10; players.black.row = 7;
+  // draw initial
+  draw();
+})();
+
+</script>
+</body>
+</html>
